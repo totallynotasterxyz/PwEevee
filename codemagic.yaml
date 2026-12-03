@@ -10,12 +10,11 @@
 #
 # How to use:
 # 1. Connect this repository to Codemagic (https://codemagic.io).
-# 2. Start a new build and set the environment variables below in the UI
-#    (or define them as Application / Team variables / groups).
-# 3. Required: IPA_URL = direct link to a stock, decrypted Spotify 9.2.4 IPA
-#    (build 920402656).
-# 4. Optional: MODE = release | build  (default: release)
-#              VERSION = e.g. 3.5.9   (empty = use update.json version)
+# 2. Start a new build. IPA_URL is already set to a working Spotify 9.2.4
+#    decrypted IPA. You can override it in the Codemagic UI if needed.
+# 3. Optional vars:
+#      MODE    = release | build   (default: release)
+#      VERSION = e.g. 3.5.9        (empty = use update.json version)
 #
 # The finished unsigned IPA appears under Artifacts. Sign it yourself before install.
 # =============================================================================
@@ -30,9 +29,8 @@ workflows:
     environment:
       xcode: latest
       vars:
-        # Set these when starting the build in the Codemagic UI (or as app variables).
-        # IPA_URL is required.
-        IPA_URL: ${IPA_URL}
+        # Default IPA (Spotify 9.2.4 decrypted). Override in the Codemagic UI if needed.
+        IPA_URL: "https://pixeldrain.com/api/file/unR7GLZD"
         MODE: ${MODE}          # "release" (default) or "build" (includes FLEX)
         VERSION: ${VERSION}    # optional, e.g. 3.5.9; leave empty to use update.json
 
@@ -69,7 +67,7 @@ workflows:
       - name: Download and validate the Spotify IPA
         script: |
           if [ -z "$IPA_URL" ]; then
-            echo "ERROR: IPA_URL is required. Set it to a direct link to a stock, decrypted Spotify 9.2.4 IPA (build 920402656)."
+            echo "ERROR: IPA_URL is required."
             exit 1
           fi
           echo "Building from $IPA_URL"
