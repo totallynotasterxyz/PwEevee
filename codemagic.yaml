@@ -1,0 +1,114 @@
+# =============================================================================
+# CODEMAGIC WORKFLOW (separate from GitHub Actions)
+# =============================================================================
+# This is the Codemagic CI/CD equivalent of the existing GitHub Actions workflow:
+#   .github/workflows/build-ipa.yml  ("Build your own PwEevee IPA")
+#
+# Marked as a SEPARATE WORKFLOW so it can run on Codemagic independently.
+# Use this when you want to build on Codemagic instead of (or in addition to)
+# GitHub Actions.
+#
+# How to use:
+# 1. Connect this repository to Codemagic (https://codemagic.io).
+# 2. Start a new build and set the environment variables below in the UI
+#    (or define them as Application / Team variables / groups).
+# 3. Required: IPA_URL = direct link to a stock, decrypted Spotify 9.2.4 IPA
+#    (build 920402656).
+# 4. Optional: MODE = release | build  (default: release)
+#              VERSION = e.g. 3.5.9   (empty = use update.json version)
+#
+# The finished unsigned IPA appears under Artifacts. Sign it yourself before install.
+# =============================================================================
+
+workflows:
+  # Separate Codemagic workflow that mirrors the GitHub Actions "Build your own PwEevee IPA"
+  build-pweevee-ipa:
+    name: Build your own PwEevee IPA (Codemagic)
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+
+    environment:
+      xcode: latest
+      vars:
+        # Set these when starting the build in the Codemagic UI (or as app variables).
+        # IPA_URL is required.
+        IPA_URL: ${IPA_URL}
+        MODE: ${MODE}          # "release" (default) or "build" (includes FLEX)
+        VERSION: ${VERSION}    # optional, e.g. 3.5.9; leave empty to use update.json
+
+    scripts:
+      - name: Checkout repository
+        script: |
+          echo "Working directory: $CM_BUILD_DIR"
+          ls -la
+
+      - name: Install Theos
+        script: |
+          git clone --recursive https://github.com/theos/theos.git theos
+          export THEOS="$CM_BUILD_DIR/theos"
+          echo "THEOS=$THEOS"
+
+      - name: Install build tools
+        script: |
+          brew install make dpkg ldid
+          python3 -m pip install --break-system-packages "cyan @ git+https://github.com/asdfzxcvbn/pyzule-rw"
+
+      - name: Check build prerequisites (Xcode / SDK / vendor)
+        script: |
+          export THEOS="$CM_BUILD_DIR/theos"
+          xcodebuild -version
+          SDK="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "iPhoneOS SDK $SDK"
+          case "$SDK" in
+            2[6-9].*|[3-9][0-9].*) ;;
+            *) echo "ERROR: An iPhoneOS 26 SDK is needed: Xcode 26 or newer."; exit 1 ;;
+          esac
+          ls vendor/eevee/*.deb >/dev/null 2>&1 || { echo "ERROR: vendor/eevee has no EeveeSpotify package"; exit 1; }
+          ls vendor/audio >/dev/null 2>&1 || { echo "ERROR: vendor/audio is missing (the audio effects need it)"; exit 1; }
+
+      - name: Download and validate the Spotify IPA
+        script: |
+          if [ -z "$IPA_URL" ]; then
+            echo "ERROR: IPA_URL is required. Set it to a direct link to a stock, decrypted Spotify 9.2.4 IPA (build 920402656)."
+            exit 1
+          fi
+          echo "Building from $IPA_URL"
+          mkdir -p ipa
+          curl -fsSL --retry 3 "$IPA_URL" -o ipa/spotify.ipa
+          case "$(file -b --mime-type ipa/spotify.ipa)" in
+            application/zip|application/x-ios-app|application/octet-stream) ;;
+            *) echo "ERROR: That link is not an IPA"; exit 1 ;;
+          esac
+          unzip -l ipa/spotify.ipa | grep -q 'Payload/.*\.app/Info.plist' || { echo "ERROR: There is no app inside that IPA"; exit 1; }
+          python3 scripts/check-base-ipa.py ipa/spotify.ipa || {
+            echo "ERROR: The base must be stock, decrypted Spotify 9.2.4 build 920402656."
+            exit 1
+          }
+
+      - name: Build PwEevee IPA
+        script: |
+          export THEOS="$CM_BUILD_DIR/theos"
+          # Default to release if MODE is unset or empty
+          BUILD_MODE="${MODE:-release}"
+          echo "Mode: $BUILD_MODE   Version: ${VERSION:-<from update.json>}"
+          if [ "$BUILD_MODE" = "build" ]; then
+            make build IPA=ipa/spotify.ipa VERSION="$VERSION"
+          else
+            make release IPA=ipa/spotify.ipa VERSION="$VERSION"
+          fi
+
+      - name: Summarize output
+        script: |
+          ls -l out/*.ipa || { echo "No IPA produced"; exit 1; }
+          echo "### PwEevee ${MODE:-release} build"
+          echo
+          echo "| file | size | sha256 |"
+          echo "|---|---|---|"
+          for f in out/*.ipa; do
+            echo "| $(basename "$f") | $(du -h "$f" | cut -f1) | $(shasum -a 256 "$f" | cut -d' ' -f1) |"
+          done
+          echo
+          echo "Unsigned: sign it with your own certificate before installing."
+
+    artifacts:
+      - out/*.ipa
